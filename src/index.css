@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+@layer components {
+  .field {
+    @apply rounded border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-slate-100 placeholder:text-slate-500 disabled:opacity-50;
+  }
+  .btn {
+    @apply rounded border border-slate-600 px-3 py-1 text-sm hover:border-slate-400 disabled:opacity-40 disabled:hover:border-slate-600;
+  }
+  .btn-primary {
+    @apply border-sky-600 bg-sky-700 hover:border-sky-400;
+  }
+  .panel {
+    @apply rounded-lg border border-slate-700 bg-slate-800/60 p-3;
+  }
+  .panel-title {
+    @apply text-xs font-semibold uppercase tracking-wide text-slate-400;
+  }
+}
