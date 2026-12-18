@@ -37,6 +37,25 @@ Run `npm run sync-data` again after a balance patch. If Stratz changes its API a
 reports a query error, `npm run sync-data -- --introspect` prints the current field names; adjust
 `PAIR_FIELDS` and the query in `scripts/sync-data.ts`.
 
+## Hosting with Docker
+
+The image holds the built site and an nginx server that also takes over the `/api/stratz`
+forwarding from the Vite server. The data in `public/data` is copied in as it is, so run
+`npm run sync-data` before building if it is out of date.
+
+```sh
+docker build -t dota-team-picker .
+docker run -d --name dota-team-picker -p 8080:8080 --env-file .env dota-team-picker
+```
+
+Then open http://localhost:8080. The token is read when the container starts and is not stored
+in the image; without it player stats come from OpenDota, as described above.
+
+Anyone who can reach the server can send Stratz queries through it on your token. nginx limits
+each address to 2 requests per second, but if you put the app on the public internet, add a
+login in front of it (for example basic auth in your reverse proxy). Teams and drafts stay in
+each visitor's own browser; the server stores nothing.
+
 ## Using it
 
 **Team tab**

@@ -1,0 +1,49 @@
+# Rendered by the nginx image at container start: ${STRATZ_TOKEN} and ${NGINX_LOCAL_RESOLVERS}
+# are filled in from the environment, nginx's own $variables are left alone.
+
+# At most 2 Stratz requests per second from one address.
+limit_req_zone $binary_remote_addr zone=stratz:1m rate=2r/s;
+
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # Same job as the proxy in vite.config.ts: the browser never sees the token.
+    location = /api/stratz {
+        set $stratz_token "${STRATZ_TOKEN}";
+        if ($stratz_token = "") {
+            return 404;
+        }
+        limit_except POST {
+            deny all;
+        }
+        limit_req zone=stratz burst=20 nodelay;
+        limit_req_status 429;
+        client_max_body_size 16k;
+
+        # A variable makes nginx look the host up while running, not only once at start.
+        resolver ${NGINX_LOCAL_RESOLVERS} valid=60s;
+        set $stratz_upstream "api.stratz.com";
+        proxy_pass https://$stratz_upstream/graphql;
+        proxy_ssl_server_name on;
+        proxy_set_header Host api.stratz.com;
+        proxy_set_header Authorization "Bearer $stratz_token";
+        proxy_set_header User-Agent "STRATZ_API";
+        proxy_set_header Cookie "";
+    }
+
+    # File names under /assets contain a content hash.
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
