@@ -40,6 +40,11 @@ export interface Player {
   stats: PlayerStats
   /** Position the stats are limited to; null = all positions; undefined = no stats loaded. */
   statsPosition?: Position | null
+  /**
+   * Only set on the stand-in for an open slot (see openSlot.ts): the public win rate minus 50
+   * of each hero in this position, used where a real player's own record would be.
+   */
+  strength?: Record<string, number>
 }
 
 export interface DraftState {
@@ -64,4 +69,22 @@ export const POSITION_LABELS: Record<Position, string> = {
   3: 'Offlane',
   4: 'Soft support',
   5: 'Hard support',
+}
+
+/** Whether the player has a real name, as opposed to none or the old "Player 3" default. */
+export function hasName(player: Pick<Player, 'name'>): boolean {
+  const name = player.name.trim()
+  return name !== '' && !/^Player \d+$/.test(name)
+}
+
+/** What to call a player in the interface: their name, or their position when they have none. */
+export function displayName(player: Pick<Player, 'name' | 'position'>): string {
+  return hasName(player) ? player.name.trim() : POSITION_LABELS[player.position]
+}
+
+/** Second line under a player's name: the position, without repeating it when it is the name. */
+export function positionNote(player: Pick<Player, 'name' | 'position'>): string {
+  return hasName(player)
+    ? `${player.position} · ${POSITION_LABELS[player.position]}`
+    : `Position ${player.position}`
 }

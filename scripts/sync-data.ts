@@ -4,9 +4,10 @@
  *   npm run sync-data                 Stratz if STRATZ_TOKEN is set, otherwise OpenDota (counters only)
  *   npm run sync-data -- --introspect print the Stratz matchup schema (to fix field names after an API change)
  */
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { HeroMeta, HeroProfile } from '../src/domain/balance.ts'
 import type { Hero, Matchups, Matrix } from '../src/domain/types.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -126,6 +127,84 @@ async function matchupsFromStratz(heroes: Hero[], token: string): Promise<Matchu
   return { source: 'stratz', syncedAt: new Date().toISOString(), vs, with: withMatrix }
 }
 
+// Hero roles and per-position performance, used to judge how balanced a team is.
+
+interface StratzHeroConstant {
+  id: number
+  roles: { roleId: string; level: number }[] | null
+  stats: { attackType: string | null } | null
+}
+interface StratzPositionStats {
+  heroId: number
+  position: string
+  matchCount: number
+  winCount: number
+  physicalDamage: number
+  magicalDamage: number
+  pureDamage: number
+  stunDuration: number
+  disableDuration: number
+  towerDamage: number
+}
+const WIN_RATE_SHRINK = 2000
+
+async function heroMetaFromStratz(token: string): Promise<HeroMeta> {
+  const data = await stratz<{
+    constants: { heroes: StratzHeroConstant[] }
+    heroStats: { stats: StratzPositionStats[] }
+  }>(
+    token,
+    `{
+      constants { heroes { id roles { roleId level } stats { attackType } } }
+      heroStats { stats(groupByPosition: true) {
+        heroId position matchCount winCount physicalDamage magicalDamage pureDamage
+        stunDuration disableDuration towerDamage
+      } }
+    }`,
+  )
+  const heroes: Record<string, HeroProfile> = {}
+  for (const hero of data.constants.heroes) {
+    heroes[hero.id] = {
+      roles: Object.fromEntries((hero.roles ?? []).map((r) => [r.roleId, r.level])),
+      ranged: hero.stats?.attackType === 'Ranged',
+      positions: {},
+    }
+  }
+  const rows = data.heroStats.stats.filter((r) => /^POSITION_[1-5]$/.test(r.position) && r.matchCount > 0)
+  const heroTotal: Record<string, number> = {}
+  const positionTotal: Record<string, number> = {}
+  for (const row of rows) {
+    heroTotal[row.heroId] = (heroTotal[row.heroId] ?? 0) + row.matchCount
+    positionTotal[row.position] = (positionTotal[row.position] ?? 0) + row.matchCount
+  }
+  // An average team = the average hero of each of the five positions, added up.
+  const typical = { control: 0, tower: 0 }
+  for (const row of rows) {
+    const profile = heroes[row.heroId]
+    if (!profile) continue
+    const control = row.stunDuration + row.disableDuration
+    const weight = row.matchCount / positionTotal[row.position]
+    typical.control += control * weight
+    typical.tower += row.towerDamage * weight
+    const winDelta = (row.winCount / row.matchCount - 0.5) * 100
+    profile.positions[row.position.slice(-1)] = {
+      matches: row.matchCount,
+      share: round(row.matchCount / heroTotal[row.heroId]),
+      pickRate: Math.round(weight * 10000) / 10000,
+      winDelta: round(winDelta * (row.matchCount / (row.matchCount + WIN_RATE_SHRINK))),
+      physical: Math.round(row.physicalDamage),
+      magical: Math.round(row.magicalDamage + row.pureDamage),
+      control: Math.round(control),
+      tower: Math.round(row.towerDamage),
+    }
+  }
+  return {
+    syncedAt: new Date().toISOString(),
+    typical: { control: Math.round(typical.control), tower: Math.round(typical.tower) },
+    heroes,
+  }
+}
+
 interface TypeRef {
   name: string | null
   ofType: TypeRef | null
@@ -228,6 +307,14 @@ async function main() {
   const matchups = token ? await matchupsFromStratz(heroes, token) : await matchupsFromOpenDota(heroes)
   writeFileSync(join(OUT_DIR, 'matchups.json'), JSON.stringify(matchups))
   console.log(`Wrote matchups from ${matchups.source}`)
+
+  const metaFile = join(OUT_DIR, 'hero-meta.json')
+  if (token) {
+    writeFileSync(metaFile, JSON.stringify(await heroMetaFromStratz(token)))
+    console.log('Wrote hero roles and per-position stats')
+  } else {
+    rmSync(metaFile, { force: true })
+  }
 }
 
 main().catch((error) => {

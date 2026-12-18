@@ -24,6 +24,18 @@ export function dotabuffUrl(accountId: string): string {
   return `https://www.dotabuff.com/players/${accountId}`
 }
 
+/** The player's Steam name, or undefined when it cannot be read. Never throws. */
+export async function fetchUsername(accountId: string): Promise<string | undefined> {
+  try {
+    const res = await fetch(`${API}/players/${accountId}`)
+    if (!res.ok) return undefined
+    const body = (await res.json()) as { profile?: { personaname?: string } }
+    return body.profile?.personaname?.trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
 interface HeroRow {
   hero_id: number
   games: number

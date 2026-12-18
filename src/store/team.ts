@@ -7,7 +7,7 @@ import type { HeroId, Player, Position, Weights } from '../domain/types'
 function defaultPlayers(): Player[] {
   return Array.from({ length: TEAM_SIZE }, (_, i) => ({
     id: `p${i + 1}`,
-    name: `Player ${i + 1}`,
+    name: '',
     position: (i + 1) as Position,
     accountId: '',
     pool: [],
@@ -32,7 +32,7 @@ export function parseTeam(json: string): Player[] {
     const position = Number(p.position)
     return {
       id: `p${i + 1}`,
-      name: typeof p.name === 'string' && p.name ? p.name : `Player ${i + 1}`,
+      name: typeof p.name === 'string' ? p.name : '',
       position: (position >= 1 && position <= 5 ? Math.trunc(position) : i + 1) as Position,
       accountId: typeof p.accountId === 'string' ? p.accountId : '',
       pool: Array.isArray(p.pool)

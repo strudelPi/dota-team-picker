@@ -1,5 +1,10 @@
+import { needValue } from './balance'
+import type { NeedContext } from './balance'
 import { comfort, unavailableHeroes, vsValue, withValue } from './scoring'
 import type { DraftState, HeroId, Matchups, Player, Weights } from './types'
+
+/** Most heroes tried per player. Normal pools hold at most 10, so only open slots are cut. */
+const MAX_OPTIONS = 12
 
 export interface Comp {
   /** player id -> hero, including heroes that are already picked */
@@ -11,6 +16,7 @@ export interface Comp {
  * Finds the best full line-ups still reachable: every player without a pick gets a hero
  * from their own pool. Tries every combination (at most 10^5 with pools of 10).
  * Players whose pool has no free hero left are left out of the line-up.
+ * Large pools (open slots) are cut to their best heroes first, to keep the search quick.
  */
 export function bestComps(
   players: Player[],
@@ -18,13 +24,18 @@ export function bestComps(
   matchups: Matchups,
   weights: Weights,
   topN = 3,
+  needs?: NeedContext,
 ): Comp[] {
   const taken = unavailableHeroes(draft)
 
   const soloScore = (player: Player, hero: HeroId) => {
     let counter = 0
     for (const enemy of draft.enemy) counter += vsValue(matchups, hero, enemy)
-    return weights.counter * counter + weights.comfort * comfort(player, hero)
+    return (
+      weights.counter * counter +
+      weights.comfort * comfort(player, hero) +
+      needValue(needs, hero, player.position)
+    )
   }
   const pairScore = (a: HeroId, b: HeroId) => weights.synergy * withValue(matchups, a, b)
 
@@ -46,7 +57,9 @@ export function bestComps(
       player,
       options: player.pool
         .filter((hero) => !taken.has(hero))
-        .map((hero) => ({ hero, solo: soloScore(player, hero) })),
+        .map((hero) => ({ hero, solo: soloScore(player, hero) }))
+        .sort((a, b) => b.solo - a.solo)
+        .slice(0, MAX_OPTIONS),
     }))
     .filter((slot) => slot.options.length > 0)
     .sort((a, b) => a.options.length - b.options.length)

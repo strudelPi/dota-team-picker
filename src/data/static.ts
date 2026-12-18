@@ -1,10 +1,13 @@
 import { createContext, useContext } from 'react'
+import type { HeroMeta } from '../domain/balance'
 import type { Hero, HeroId, Matchups } from '../domain/types'
 
 export interface GameData {
   heroes: Hero[]
   heroById: Map<HeroId, Hero>
   matchups: Matchups
+  /** Hero roles and per-position stats; null when the data was synced without a Stratz token. */
+  meta: HeroMeta | null
 }
 
 async function loadJson<T>(file: string): Promise<T> {
@@ -16,11 +19,12 @@ async function loadJson<T>(file: string): Promise<T> {
 }
 
 export async function loadGameData(): Promise<GameData> {
-  const [heroes, matchups] = await Promise.all([
+  const [heroes, matchups, meta] = await Promise.all([
     loadJson<Hero[]>('heroes.json'),
     loadJson<Matchups>('matchups.json'),
+    loadJson<HeroMeta>('hero-meta.json').catch(() => null),
   ])
-  return { heroes, heroById: new Map(heroes.map((h) => [h.id, h])), matchups }
+  return { heroes, heroById: new Map(heroes.map((h) => [h.id, h])), matchups, meta }
 }
 
 export const GameDataContext = createContext<GameData | null>(null)

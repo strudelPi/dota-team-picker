@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { GameDataContext, loadGameData } from './data/static'
 import type { GameData } from './data/static'
+import { CompsScreen } from './ui/Comps/CompsScreen'
 import { DraftScreen } from './ui/Draft/DraftScreen'
 import { TeamSetup } from './ui/TeamSetup/TeamSetup'
 
-type Tab = 'team' | 'draft'
+type Tab = 'team' | 'draft' | 'comps'
+const TAB_LABELS: Record<Tab, string> = { team: 'Team', draft: 'Draft', comps: 'Team comps' }
 
 export default function App() {
   const [data, setData] = useState<GameData | null>(null)
@@ -22,13 +24,13 @@ export default function App() {
       <header className="flex flex-wrap items-center gap-4 border-b border-slate-700 px-4 py-2">
         <h1 className="text-lg font-bold">Dota Team Picker</h1>
         <nav className="flex gap-1">
-          {(['team', 'draft'] as Tab[]).map((t) => (
+          {(Object.keys(TAB_LABELS) as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
               className={`rounded px-3 py-1 text-sm ${tab === t ? 'bg-sky-700' : 'hover:bg-slate-700'}`}
             >
-              {t === 'team' ? 'Team' : 'Draft'}
+              {TAB_LABELS[t]}
             </button>
           ))}
         </nav>
@@ -52,7 +54,9 @@ export default function App() {
         {!data && !error && <p className="text-slate-400">Loading hero data…</p>}
         {data && (
           <GameDataContext.Provider value={data}>
-            {tab === 'team' ? <TeamSetup /> : <DraftScreen />}
+            {tab === 'team' && <TeamSetup />}
+            {tab === 'draft' && <DraftScreen />}
+            {tab === 'comps' && <CompsScreen />}
           </GameDataContext.Provider>
         )}
       </main>

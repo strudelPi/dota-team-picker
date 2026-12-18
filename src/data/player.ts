@@ -1,5 +1,5 @@
 import type { PlayerStats, Position } from '../domain/types'
-import { fetchPlayerStats } from './opendota'
+import { fetchPlayerStats, fetchUsername } from './opendota'
 
 const STRATZ_PROXY = `${import.meta.env.BASE_URL}api/stratz`
 const RECENT_DAYS = 90
@@ -61,11 +61,16 @@ export interface LoadedStats {
   stats: PlayerStats
   /** The position the stats are limited to, or null when they cover all positions. */
   statsPosition: Position | null
+  /** Steam name, when it could be read. */
+  username?: string
 }
 
 /** Per-position stats from Stratz when available, otherwise all-position stats from OpenDota. */
 export async function loadPlayerStats(accountId: string, position: Position): Promise<LoadedStats> {
-  const byPosition = await fetchPositionStats(accountId, position)
-  if (byPosition) return { stats: byPosition, statsPosition: position }
-  return { stats: await fetchPlayerStats(accountId), statsPosition: null }
+  const [byPosition, username] = await Promise.all([
+    fetchPositionStats(accountId, position),
+    fetchUsername(accountId),
+  ])
+  if (byPosition) return { stats: byPosition, statsPosition: position, username }
+  return { stats: await fetchPlayerStats(accountId), statsPosition: null, username }
 }

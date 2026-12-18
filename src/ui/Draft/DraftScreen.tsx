@@ -1,20 +1,24 @@
 import { useMemo, useState } from 'react'
 import { useGameData } from '../../data/static'
 import { bestComps } from '../../domain/comp'
-import { rankPool, unavailableHeroes } from '../../domain/scoring'
+import { fillOpenSlots, isOpenSlot } from '../../domain/openSlot'
+import { rankPool, scoreHero, unavailableHeroes } from '../../domain/scoring'
 import type { HeroScore } from '../../domain/scoring'
-import { POSITION_LABELS, TEAM_SIZE } from '../../domain/types'
+import { TEAM_SIZE, displayName, positionNote } from '../../domain/types'
 import type { HeroId, Player, Weights } from '../../domain/types'
 import { useDraftStore } from '../../store/draft'
 import { useTeamStore } from '../../store/team'
 import { signed } from '../format'
 import { HeroImg } from '../HeroImg'
+import { NeedChips } from '../NeedChips'
+import { useNeedContext } from '../useNeedContext'
 
 /** Where a click on the hero grid goes: enemy pick, ban, or a pick for one of our players. */
 type Target = 'enemy' | 'ban' | string
 
 export function DraftScreen() {
-  const { heroes, heroById, matchups } = useGameData()
+  const { heroes, heroById, matchups, meta } = useGameData()
+  const needContext = useNeedContext()
   const allPlayers = useTeamStore((s) => s.players)
   const weights = useTeamStore((s) => s.weights)
   const setWeights = useTeamStore((s) => s.setWeights)
@@ -27,14 +31,19 @@ export function DraftScreen() {
   const target = !useBans && chosenTarget === 'ban' ? 'enemy' : chosenTarget
 
   // Supports are usually picked first, so they come first everywhere: position 5 down to 1.
+  // Open slots (empty pool) are played by a stand-in that can pick any hero of the position.
   const players = useMemo(
-    () => [...allPlayers].sort((a, b) => b.position - a.position),
+    () => fillOpenSlots([...allPlayers].sort((a, b) => b.position - a.position), meta),
+    [allPlayers, meta],
+  )
+  const openIds = useMemo(
+    () => new Set(allPlayers.filter(isOpenSlot).map((p) => p.id)),
     [allPlayers],
   )
   const taken = useMemo(() => unavailableHeroes(draft), [draft])
   const comps = useMemo(
-    () => bestComps(players, draft, matchups, weights),
-    [players, draft, matchups, weights],
+    () => bestComps(players, draft, matchups, weights, 3, needContext),
+    [players, draft, matchups, weights, needContext],
   )
   const draftDone = players.every((p) => draft.picks[p.id] !== undefined)
   const query = search.trim().toLowerCase()
@@ -97,12 +106,18 @@ export function DraftScreen() {
         </section>
 
         <section className="panel">
-          <h2 className="panel-title mb-1">Your team · hover a hero for details</h2>
+          <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="panel-title mr-auto" title="Hover a hero for details">
+              Your team
+            </h2>
+            <NeedChips />
+          </div>
           <div className="divide-y divide-slate-700/70">
             {players.map((player) => (
               <PlayerRow
                 key={player.id}
                 player={player}
+                open={openIds.has(player.id)}
                 active={target === player.id}
                 onSelect={() => setTarget(target === player.id ? 'enemy' : player.id)}
               />
@@ -139,22 +154,40 @@ export function DraftScreen() {
                       <span
                         key={p.id}
                         className="flex aspect-video w-12 items-center justify-center rounded bg-slate-900 text-xs text-slate-600"
-                        title={`${p.name}: no free hero in pool`}
+                        title={`${displayName(p)}: no free hero in pool`}
                       >
                         –
                       </span>
                     )
                   }
+                  // Scored as part of this line-up: against the enemy and with the other four.
+                  const inLineUp = scoreHero(
+                    p,
+                    hero,
+                    { ...draft, picks: comp.picks },
+                    matchups,
+                    weights,
+                    needContext,
+                  )
                   return (
-                    <button
-                      key={p.id}
-                      disabled={locked}
-                      onClick={() => pickFor(p.id, hero)}
-                      title={locked ? `${p.name}: ${name(hero)} (picked)` : `Pick ${name(hero)} for ${p.name}`}
-                      className={`rounded ${locked ? 'ring-2 ring-emerald-500' : 'hover:ring-2 hover:ring-sky-400'}`}
-                    >
-                      <HeroImg heroId={hero} className="w-12" />
-                    </button>
+                    <div key={p.id} className="group relative">
+                      <button
+                        disabled={locked}
+                        onClick={() => pickFor(p.id, hero)}
+                        aria-label={locked ? `${displayName(p)}: ${name(hero)} (picked)` : `Pick ${name(hero)} for ${displayName(p)}`}
+                        className={`block rounded ${locked ? 'ring-2 ring-emerald-500' : 'hover:ring-2 hover:ring-sky-400'}`}
+                      >
+                        <HeroImg heroId={hero} className="w-12" />
+                      </button>
+                      <ScoreDetails
+                        score={{ ...inLineUp, available: true }}
+                        player={p}
+                        weights={weights}
+                        name={name}
+                        above
+                        subtitle={`for ${displayName(p)}${locked ? ' (picked)' : ' — click to pick'}`}
+                      />
+                    </div>
                   )
                 })}
                 {i === 0 && comps.length > 0 && (
@@ -181,7 +214,7 @@ export function DraftScreen() {
           )}
           {players.map((p) => (
             <TargetButton key={p.id} active={target === p.id} onClick={() => setTarget(p.id)}>
-              {p.name}
+              {displayName(p)}
             </TargetButton>
           ))}
           <input
@@ -227,7 +260,7 @@ function TargetButton(props: { active: boolean; onClick: () => void; children: R
     <button
       onClick={props.onClick}
       aria-pressed={props.active}
-      className={`rounded border px-2 py-1 text-xs ${
+      className={`max-w-28 truncate rounded border px-2 py-1 text-xs ${
         props.active ? 'border-sky-400 bg-sky-900/60 text-sky-100' : 'border-slate-600 hover:border-slate-400'
       }`}
     >
@@ -236,17 +269,21 @@ function TargetButton(props: { active: boolean; onClick: () => void; children: R
   )
 }
 
-function PlayerRow(props: { player: Player; active: boolean; onSelect: () => void }) {
+/** How many suggestions an open slot shows; it has dozens of heroes to choose from. */
+const OPEN_SLOT_TILES = 10
+
+function PlayerRow(props: { player: Player; open: boolean; active: boolean; onSelect: () => void }) {
   const { player } = props
   const { heroById, matchups } = useGameData()
+  const needContext = useNeedContext()
   const weights = useTeamStore((s) => s.weights)
   const draft = useDraftStore((s) => s.draft)
   const pickFor = useDraftStore((s) => s.pickFor)
   const remove = useDraftStore((s) => s.remove)
   const picked = draft.picks[player.id]
   const ranked = useMemo(
-    () => rankPool(player, draft, matchups, weights),
-    [player, draft, matchups, weights],
+    () => rankPool(player, draft, matchups, weights, needContext),
+    [player, draft, matchups, weights, needContext],
   )
   const name = (hero: HeroId) => heroById.get(hero)?.name ?? `Hero ${hero}`
 
@@ -260,9 +297,9 @@ function PlayerRow(props: { player: Player; active: boolean; onSelect: () => voi
           props.active ? 'border-sky-400 bg-sky-900/40' : 'border-transparent hover:border-slate-600'
         }`}
       >
-        <span className="block truncate text-sm font-semibold">{player.name}</span>
+        <span className="block truncate text-sm font-semibold">{displayName(player)}</span>
         <span className="block truncate text-[11px] text-slate-400">
-          {player.position} · {POSITION_LABELS[player.position]}
+          {props.open ? 'open slot · any hero' : positionNote(player)}
         </span>
       </button>
       {picked !== undefined ? (
@@ -274,7 +311,10 @@ function PlayerRow(props: { player: Player; active: boolean; onSelect: () => voi
         <p className="text-sm text-slate-500">Empty pool.</p>
       ) : (
         <ul className="flex gap-1">
-          {ranked.map((score) => (
+          {(props.open
+            ? ranked.filter((score) => score.available).slice(0, OPEN_SLOT_TILES)
+            : ranked
+          ).map((score) => (
             <li key={score.heroId} className="group relative">
               <button
                 disabled={!score.available}
@@ -303,6 +343,9 @@ function ScoreDetails(props: {
   player: Player
   weights: Weights
   name: (hero: HeroId) => string
+  /** Open upwards, for rows near the bottom of the page. */
+  above?: boolean
+  subtitle?: string
 }) {
   const { score, player, weights, name } = props
   const stat = player.stats[score.heroId]
@@ -312,6 +355,15 @@ function ScoreDetails(props: {
       text: `${part.kind} ${name(part.heroId)}`,
     }))
     .sort((a, b) => b.value - a.value)
+  for (const need of score.needs) {
+    lines.push({ value: need.value, text: `${need.phrase} (needed)` })
+  }
+  if (player.strength && Math.abs(score.comfort * weights.comfort) >= 0.05) {
+    lines.push({
+      value: score.comfort * weights.comfort,
+      text: `hero strength: wins ${(50 + score.comfort).toFixed(1)}% of public games in this position`,
+    })
+  }
   if (stat && stat.games > 0) {
     lines.push({
       value: score.comfort * weights.comfort,
@@ -319,11 +371,16 @@ function ScoreDetails(props: {
     })
   }
   return (
-    <div className="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-60 rounded border border-slate-600 bg-slate-950 p-2 text-xs shadow-xl group-hover:block">
+    <div
+      className={`pointer-events-none absolute left-0 z-20 hidden w-60 rounded border border-slate-600 bg-slate-950 p-2 text-xs shadow-xl group-hover:block ${
+        props.above ? 'bottom-full mb-1' : 'top-full mt-1'
+      }`}
+    >
       <div className="mb-1 flex justify-between font-semibold">
         <span>{name(score.heroId)}</span>
         <span>{score.available ? signed(score.total) : 'taken'}</span>
       </div>
+      {props.subtitle && <div className="-mt-1 mb-1 text-slate-400">{props.subtitle}</div>}
       {lines.length === 0 && <div className="text-slate-400">No picks to compare with yet.</div>}
       {lines.map((line) => (
         <div key={line.text} className="flex gap-2">

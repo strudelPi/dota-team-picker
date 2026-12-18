@@ -3,8 +3,10 @@ import { dotabuffUrl, parseAccountId } from '../../data/opendota'
 import { loadPlayerStats } from '../../data/player'
 import { useGameData } from '../../data/static'
 import { suggestPool } from '../../domain/pool'
-import { MAX_POOL, POSITION_LABELS } from '../../domain/types'
+import { MAX_POOL, POSITION_LABELS, hasName } from '../../domain/types'
 import type { Player, Position } from '../../domain/types'
+import { useCompsStore } from '../../store/comps'
+import { useDraftStore } from '../../store/draft'
 import { useTeamStore } from '../../store/team'
 import { HeroImg } from '../HeroImg'
 
@@ -17,6 +19,21 @@ export function PlayerCard({ player }: { player: Player }) {
     text: '',
   })
   const [search, setSearch] = useState('')
+  const [confirmReset, setConfirmReset] = useState(false)
+  const { meta } = useGameData()
+  const isEmpty =
+    !player.name && !player.accountId && player.pool.length === 0 && Object.keys(player.stats).length === 0
+
+  // Empties the spot: name, account, pool and stats go, the position stays. Anything fixed for
+  // this player on the other tabs goes too.
+  const reset = () => {
+    updatePlayer(player.id, { name: '', accountId: '', pool: [], stats: {}, statsPosition: undefined })
+    const picked = useDraftStore.getState().draft.picks[player.id]
+    if (picked !== undefined) useDraftStore.getState().remove(picked)
+    useCompsStore.getState().clearPlayer(player.id)
+    setStatus({ kind: 'idle', text: '' })
+    setConfirmReset(false)
+  }
 
   const accountId = parseAccountId(player.accountId)
   const candidates = useMemo(() => suggestPool(player.stats), [player.stats])
@@ -33,10 +50,12 @@ export function PlayerCard({ player }: { player: Player }) {
     if (!accountId) return
     setStatus({ kind: 'loading', text: 'Loading stats…' })
     try {
-      const { stats, statsPosition } = await loadPlayerStats(accountId, player.position)
+      const { stats, statsPosition, username } = await loadPlayerStats(accountId, player.position)
+      // Take over the Steam name unless the player was already named by hand.
+      const name = !hasName(player) && username ? username : player.name
       const top = suggestPool(stats)
       if (top.length === 0) {
-        updatePlayer(player.id, { stats, statsPosition })
+        updatePlayer(player.id, { stats, statsPosition, name })
         setStatus({
           kind: 'error',
           text: statsPosition
@@ -46,7 +65,7 @@ export function PlayerCard({ player }: { player: Player }) {
         return
       }
       const pool = player.pool.length ? player.pool : top.slice(0, MAX_POOL).map((c) => c.heroId)
-      updatePlayer(player.id, { stats, statsPosition, pool })
+      updatePlayer(player.id, { stats, statsPosition, pool, name })
       setStatus({
         kind: 'info',
         text: player.pool.length
@@ -64,7 +83,8 @@ export function PlayerCard({ player }: { player: Player }) {
         <input
           className="field w-36"
           aria-label="Player name"
-          value={player.name}
+          placeholder={`${POSITION_LABELS[player.position]} (name)`}
+          value={hasName(player) ? player.name : ''}
           onChange={(e) => updatePlayer(player.id, { name: e.target.value })}
         />
         <select
@@ -93,6 +113,25 @@ export function PlayerCard({ player }: { player: Player }) {
         >
           {Object.keys(player.stats).length ? 'Refresh stats' : 'Suggest pool'}
         </button>
+        {confirmReset ? (
+          <>
+            <button className="btn border-red-500 text-red-200 hover:border-red-300" onClick={reset}>
+              Yes, clear this spot
+            </button>
+            <button className="btn" onClick={() => setConfirmReset(false)}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button
+            className="btn"
+            disabled={isEmpty}
+            title="Remove this player: clears the name, account, pool and stats, keeps the position"
+            onClick={() => setConfirmReset(true)}
+          >
+            Reset
+          </button>
+        )}
       </div>
 
       {player.accountId && !accountId && (
@@ -132,7 +171,13 @@ export function PlayerCard({ player }: { player: Player }) {
               </span>
             </button>
           ))}
-          {player.pool.length === 0 && <span className="text-sm text-slate-500">No heroes yet.</span>}
+          {player.pool.length === 0 && (
+            <span className="text-sm text-slate-400">
+              {meta
+                ? `Open slot: with no heroes in the pool, the Draft and Team comps tabs use every hero commonly played as ${POSITION_LABELS[player.position].toLowerCase()}.`
+                : 'No heroes yet.'}
+            </span>
+          )}
         </div>
       </div>
 
